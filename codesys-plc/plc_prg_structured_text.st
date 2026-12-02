@@ -1,7 +1,17 @@
+(* ============================================================================
+ * PROJETO:      Bancada Didática de Dosagem e Empilhamento
+ * INSTITUIÇÃO:  UFMG - Escola de Engenharia / DELT
+ *               Engenharia de Controle e Automação (PFC - 2026)
+ * AUTOR:        Pedro Henrique Silva Lima
+ * PLATAFORMA:   Raspberry Pi 4 (Linux PREEMPT_RT) + CODESYS Control SL
+ * DESCRIÇÃO:    Lógica principal de controle, supervisão (WebVisu) e
+ *               comunicação de campo da bancada didática.
+ * ============================================================================ *)
+
 PROGRAM PLC_PRG
 VAR
     // =================================================================
-    // 1. ARRAYS DE MAPEAMENTO MODBUS (Vincular na linha raiz de cada canal)
+    // 1. ARRAYS DE MAPEAMENTO MODBUS
     // =================================================================
     Leitura_RTU : ARRAY [0..5] OF WORD; // Vincular na raiz 'Leitura' (%IW) do RTU
     Escrita_RTU : ARRAY [0..6] OF WORD; // Vincular na raiz 'Escrita' (%QW) do RTU
@@ -29,10 +39,10 @@ VAR
     // =================================================================
     // 2. SENSOR DE PRESENÇA, TARA LOCAL DO SILO/CANALETA E PESO LÍQUIDO
     // =================================================================
-    TaraSiloLocal_dg   : INT := 0;   // Desconta instantaneamente os 30g da canaleta!
+    TaraSiloLocal_dg   : INT := 0;   // Desconta instantaneamente os 30g da canaleta
     TaraCacambaA_dg    : INT := 126; // Peso padrão da caçamba A vazia (12,6 g)
     TaraCacambaB_dg    : INT := 117; // Peso padrão da caçamba B vazia (11,7 g)
-    LimiarPresenca_dg  : INT := 90;  // Acima de 9,0 g (90 dg) -> Acende LED Presença!
+    LimiarPresenca_dg  : INT := 90;  // Acima de 9,0 g (90 dg) -> Acende LED Presença
     
     PresencaCaixaA     : BOOL;       // LED: Caçamba A presente na base
     PresencaCaixaB     : BOOL;       // LED: Caçamba B presente na base
@@ -48,10 +58,10 @@ VAR
     PreAct_dg             : INT := 45;   // Antecipação de fechamento da válvula: 4,5 g (45 dg)
     DoseAberturaMax_dg    : INT := 120;  // Abre 100% nos primeiros 12,0 g e já passa para vazão controlada
     AberturaValvulaMax    : WORD := 100; // Abertura inicial (100%)
-    AberturaValvulaFina   : WORD := 68;  // Abertura parcial de controle de vazão (68%)
+    AberturaValvulaFina   : WORD := 70;  // Abertura parcial de controle de vazão (68%)
     
-    MargemDesacelera_dg   : INT := 100;  // Faltando 10,0 g na caixa, desacelera a cinta da esteira
-    OffsetQuedaEsteira_dg : INT := 0;    // Ajuste de borda da esteira ao parar a cinta
+    MargemDesacelera_dg   : INT := 200;  // Faltando 10,0 g na caixa, desacelera a cinta da esteira
+    OffsetQuedaEsteira_dg : INT := 80;    // Ajuste de borda da esteira ao parar a cinta
     
     PesoSiloInicial_dg    : INT;         // Retrato do silo antes de abrir a válvula
     AlvoDescargaSilo_dg   : INT;         // Quanto o silo precisa despejar neste ciclo (Setpoint - Estoque)
@@ -80,9 +90,9 @@ VAR
     VS_IniciarDosagemA  : BOOL; // Botão na IHM: Dosar na Caixa A
     VS_IniciarDosagemB  : BOOL; // Botão na IHM: Dosar na Caixa B
     VS_Purga            : BOOL; // Botão na IHM: Vai p/ Caixa A e limpa a esteira por 10s
-    VS_EsvaziarSilo     : BOOL; // Botão na IHM: Esvazia o Silo inteiro + Purga a esteira (Limpeza Completa!)
+    VS_EsvaziarSilo     : BOOL; // Botão na IHM: Esvazia o Silo inteiro + Purga a esteira 
     VS_ParadaEmergencia : BOOL; // Botão na IHM: Corta motores/válvula e volta p/ PARADO
-    VS_TararSilo        : BOOL; // Botão na IHM: Tarar Silo (Zera os 30g da canaleta!)
+    VS_TararSilo        : BOOL; // Botão na IHM: Tarar Silo
     VS_TararCaixas      : BOOL; // Botão na IHM: Tarar Caixas (Zera caçamba vazia ou base)
     VS_Modo_WiFi        : BOOL; // Chave seletora na IHM (FALSE = RTU, TRUE = Wi-Fi)
 
@@ -110,7 +120,7 @@ VAR
 
     // Valores Calibrados de PWM e Rampas Fortes
     PWM_Cinta_Carga     : WORD := 245; // Força máxima para vencer atrito
-    PWM_Cinta_Limpeza   : WORD := 195; // Torque firme no ajuste fino
+    PWM_Cinta_Limpeza   : WORD := 150; // Torque firme no ajuste fino
     PWM_Giro_CaixaA     : WORD := 150; // PWM do Giro indo para Caixa A
     PWM_Giro_CaixaB     : WORD := 140; // PWM do Giro indo para Caixa B
     AlvoTracaoEsteira   : WORD := 0;
@@ -126,7 +136,7 @@ VAR
     AlarmeFalhaRede    : BOOL;
 
     // =================================================================
-    // 5. VARIÁVEIS DO TRACE (Prova de Conceito TCC)
+    // 5. VARIÁVEIS DO TRACE
     // =================================================================
     hTask              : CmpIecTask.RTS_IEC_HANDLE;
     Result             : CmpIecTask.RTS_IEC_RESULT;
@@ -137,9 +147,8 @@ VAR
     JitterMax          : DINT;
 END_VAR
 
-
 // =====================================================================
-// INÍCIO DA LÓGICA
+// INÍCIO DA LÓGICA 
 // =====================================================================
 
 // 0. BOTÃO DE PARADA DE EMERGÊNCIA / ABORTAR CICLO PELA IHM
@@ -151,6 +160,8 @@ IF VS_ParadaEmergencia THEN
     AlvoGiroTT := 0;
     CmdTracaoEsteira := 0;
     CmdGiroTT_PWM := 0;
+    BufferCmdTara := 0;
+    CmdTara := 0;
     VS_ParadaEmergencia := FALSE;
 END_IF;
 
@@ -216,8 +227,12 @@ FC_CaixaA      := RegStatusChaves.1;
 FC_CaixaB      := RegStatusChaves.0;
 LampadaValvula := (CmdValvula > 0);
 
-// 5. COMANDOS MANUAIS DE TARA PELA IHM
-IF eEstado = PARADO THEN
+// 5. COMANDOS MANUAIS DE TARA PELA IHM 
+IF eEstado <> PARADO THEN
+    VS_TararSilo   := FALSE;
+    VS_TararCaixas := FALSE;
+    BufferCmdTara  := 0;
+ELSE
     IF VS_TararSilo THEN
         TaraSiloLocal_dg  := WORD_TO_INT(PesoSiloBruto);
         EstoqueEsteira_dg := 0;
@@ -225,19 +240,21 @@ IF eEstado = PARADO THEN
         VS_TararSilo      := FALSE;
     ELSIF VS_TararCaixas THEN
         BufferCmdTara := 0;
-        IF PresencaCaixaA THEN
+        
+        IF PresencaCaixaA AND (WORD_TO_INT(PesoCaixaA) > 180) AND (PesoLiquidoCxA_dg > 20) THEN
             TaraCacambaA_dg := WORD_TO_INT(PesoCaixaA);
         ELSE
             TaraCacambaA_dg := 126;
             BufferCmdTara := BufferCmdTara + 2;
         END_IF;
         
-        IF PresencaCaixaB THEN
+        IF PresencaCaixaB AND (WORD_TO_INT(PesoCaixaB) > 180) AND (PesoLiquidoCxB_dg > 20) THEN
             TaraCacambaB_dg := WORD_TO_INT(PesoCaixaB);
         ELSE
             TaraCacambaB_dg := 117;
             BufferCmdTara := BufferCmdTara + 4;
         END_IF;
+        
         VS_TararCaixas := FALSE;
     END_IF;
 END_IF;
@@ -251,12 +268,12 @@ IF TMR_PulsoTara.Q THEN
 END_IF;
 CmdTara := BufferCmdTara;
 
-// 6. TEMPORIZADORES DE ESTADO
+// 6. TEMPORIZADORES DE ESTADO (TIMEOUT DE CARGA AMPLIADO PARA 35 SEGUNDOS)
 TMR_TimeoutCarga(IN := (eEstado = CARREGANDO), PT := T#15S);
-TMR_Limpeza(IN := (eEstado = LIMPANDO), PT := TempoLimpeza);
+TMR_Limpeza(IN := (eEstado = LIMPANDO), PT := T#20S);
 TMR_Estabilizacao(IN := (eEstado = ESTABILIZANDO), PT := TempoEstabilizacao);
-TMR_EsvaziarSilo(IN := (eEstado = PURGA_ESVAZIANDO_SILO), PT := TempoMaxEsvaziarSilo);
-TMR_SiloVazio(IN := (eEstado = PURGA_ESVAZIANDO_SILO) AND (PesoSilo <= 15), PT := T#2500MS);
+TMR_EsvaziarSilo(IN := (eEstado = PURGA_ESVAZIANDO_SILO), PT := T#45S);
+TMR_SiloVazio(IN := (eEstado = PURGA_ESVAZIANDO_SILO) AND (PesoSilo <= 15), PT := T#3500MS);
 TMR_Purga(IN := (eEstado = PURGA_EXECUTANDO), PT := TempoPurga);
 
 // 7. MÁQUINA DE ESTADOS
@@ -302,9 +319,6 @@ CASE eEstado OF
         IF CaixaAlvo = 1 THEN
             IF FC_CaixaA THEN
                 AlvoGiroTT := 0;
-                IF WORD_TO_INT(PesoCaixaA) < TaraCacambaA_dg THEN
-                    TaraCacambaA_dg := WORD_TO_INT(PesoCaixaA);
-                END_IF;
                 PesoLiquidoCxA_dg   := WORD_TO_INT(PesoCaixaA) - TaraCacambaA_dg;
                 IF PesoLiquidoCxA_dg < 0 THEN PesoLiquidoCxA_dg := 0; END_IF;
 
@@ -312,7 +326,7 @@ CASE eEstado OF
                 PesoDestinoIni_dg   := PesoLiquidoCxA_dg;
                 TimeoutTransporte   := FALSE;
                 
-                AlvoDescargaSilo_dg := SetpointPeso_dg - EstoqueEsteira_dg;
+                AlvoDescargaSilo_dg := (SetpointPeso_dg + 50) - EstoqueEsteira_dg;
                 IF AlvoDescargaSilo_dg < 0 THEN AlvoDescargaSilo_dg := 0; END_IF;
                 
                 PontoDeCorte_dg := AlvoDescargaSilo_dg - PreAct_dg;
@@ -331,9 +345,6 @@ CASE eEstado OF
         ELSIF CaixaAlvo = 2 THEN
             IF FC_CaixaB THEN
                 AlvoGiroTT := 0;
-                IF WORD_TO_INT(PesoCaixaB) < TaraCacambaB_dg THEN
-                    TaraCacambaB_dg := WORD_TO_INT(PesoCaixaB);
-                END_IF;
                 PesoLiquidoCxB_dg   := WORD_TO_INT(PesoCaixaB) - TaraCacambaB_dg;
                 IF PesoLiquidoCxB_dg < 0 THEN PesoLiquidoCxB_dg := 0; END_IF;
 
@@ -341,7 +352,7 @@ CASE eEstado OF
                 PesoDestinoIni_dg   := PesoLiquidoCxB_dg;
                 TimeoutTransporte   := FALSE;
                 
-                AlvoDescargaSilo_dg := SetpointPeso_dg - EstoqueEsteira_dg;
+                AlvoDescargaSilo_dg := (SetpointPeso_dg + 50) - EstoqueEsteira_dg;
                 IF AlvoDescargaSilo_dg < 0 THEN AlvoDescargaSilo_dg := 0; END_IF;
                 
                 PontoDeCorte_dg := AlvoDescargaSilo_dg - PreAct_dg;
