@@ -189,10 +189,18 @@ void setup() {
   mb_rtu.onRequest(cbMonitorModbus);
 
   WiFi.mode(WIFI_STA);
-  WiFi.begin("PEDRO", "cde02d8777d8adad278c11dada1beee0378b97bdd3c65b3aecb464dd5bd24730");
+  WiFi.persistent(false);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin("UFMG", "ufmg_padrao");
   unsigned long t_inicio_wifi = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - t_inicio_wifi < 5000)) {
     delay(250);
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("Wi-Fi UFMG conectado! IP do ESP32: ");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.println("Rede UFMG nao encontrada no boot. Reconexao automatica ativa.");
   }
 
   mb_tcp.server();
@@ -208,6 +216,14 @@ void loop() {
   mb_tcp.task();
   mb_rtu.task();
   Serial2.flush();
+
+  static bool wifi_conectado_ant = (WiFi.status() == WL_CONNECTED);
+  bool wifi_conectado_agora = (WiFi.status() == WL_CONNECTED);
+  if (wifi_conectado_agora && !wifi_conectado_ant) {
+    Serial.print("Wi-Fi UFMG conectado! IP do ESP32: ");
+    Serial.println(WiFi.localIP());
+  }
+  wifi_conectado_ant = wifi_conectado_agora;
 
   // 1. CHAVEAMENTO DE REDE (REG 16)
   uint16_t cmd_rtu = mb_rtu.Hreg(16);
